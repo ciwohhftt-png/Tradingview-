@@ -1,0 +1,182 @@
+# Spike Android DegenView — HANYA jalan manual (workflow_dispatch).
+# Tidak ada trigger push/pull_request: CI ini mengompilasi kode upstream
+# pihak ketiga, jadi menjalankannya butuh persetujuan Leo dulu.
+#
+# Cara pakai: folder spike/ dijadikan root repo (atau salin .github/ ke
+# root repo fork dan set env SPIKE_DIR=spike). Lihat README.md.
+name: spike-android
+
+on:
+  workflow_dispatch:
+    inputs:
+      eframe_source:
+        description: "fork = degenview-eframe 0.37.5 (uji utama); upstream = eframe resmi 0.37.0 (cadangan bila fork tak punya backend Android)"
+        type: choice
+        options: [fork, upstream]
+        default: fork
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-android
+  cancel-in-progress: false
+
+env:
+  SPIKE_DIR: "."
+  RUST_TOOLCHAIN: "1.95.0"
+  ANDROID_TARGET: "aarch64-linux-android"
+  NDK_VERSION: "27.2.12479018"
+  # Pin persis commit upstream yang diaudit 2026-12-27.
+  UPSTREAM_REPO: "https://github.com/degenview/degenview"
+  UPSTREAM_COMMIT: "7173c5b3168d5bfa72c11302040034c35f22aecc"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Gerbang 1: crate portabel upstream lolos cargo check target Android?
+  portable-check:
+    name: "1. cargo check crate portabel (aarch64-linux-android)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pasang Rust 1.95 + target Android
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ env.ANDROID_TARGET }}
+      - name: Pasang Android SDK + NDK
+        uses: android-actions/setup-android@v3
+      - name: Unduh NDK + platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - name: Pasang cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Ambil upstream pada commit terpin (tanpa menjalankan script-nya)
+        run: |
+          git init upstream-src
+          git -C upstream-src remote add origin "${UPSTREAM_REPO}"
+          git -C upstream-src fetch --depth 1 origin "${UPSTREAM_COMMIT}"
+          git -C upstream-src checkout FETCH_HEAD
+          git -C upstream-src rev-parse HEAD
+      - name: cargo check crate portabel
+        working-directory: upstream-src
+        run: |
+          cargo ndk -t arm64-v8a check --locked \
+            -p degenview-market-core \
+            -p degenview-market \
+            -p degenview-chart-core \
+            -p degenview-bars \
+            -p degenview-pine \
+            -p degenview-alert-core \
+            -p degenview-data-core \
+            -p degenview-data
+      - name: cargo check data-sqlite (rusqlite bundled C, dicatat terpisah)
+        id: sqlite
+        continue-on-error: true
+        working-directory: upstream-src
+        run: cargo ndk -t arm64-v8a check --locked -p degenview-data-sqlite
+      - name: Ringkasan gerbang 1
+        run: |
+          echo "Crate portabel: LOLOS cargo check aarch64-linux-android" >> "$GITHUB_STEP_SUMMARY"
+          echo "data-sqlite: ${{ steps.sqlite.outcome }} (failure di sini bukan kegagalan gerbang, tapi wajib dicatat)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Gerbang 2 (data, bukan lulus/gagal): seberapa jauh crate aplikasi
+  # desktop dari bisa compile Android. Kegagalan job ini EXPECTED pada
+  # percobaan pertama; log error-nya adalah hasil spike.
+  app-check-baseline:
+    name: "2. cargo check crate aplikasi degenview (baseline error, boleh gagal)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ env.ANDROID_TARGET }}
+      - uses: android-actions/setup-android@v3
+      - name: Unduh NDK + platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - run: cargo install cargo-ndk --locked
+      - name: Ambil upstream pada commit terpin
+        run: |
+          git init upstream-src
+          git -C upstream-src remote add origin "${UPSTREAM_REPO}"
+          git -C upstream-src fetch --depth 1 origin "${UPSTREAM_COMMIT}"
+          git -C upstream-src checkout FETCH_HEAD
+      - name: cargo check -p degenview (log disimpan apa adanya)
+        working-directory: upstream-src
+        run: |
+          set +e
+          cargo ndk -t arm64-v8a check --locked -p degenview 2>&1 | tee ../app-check.log
+          echo "exit=${PIPESTATUS[0]}" | tee -a ../app-check.log
+          grep -c '^error' ../app-check.log || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-check-baseline-log
+          path: app-check.log
+          if-no-files-found: error
+
+  # Gerbang 3: APK debug spike egui/GameActivity. Hanya sesudah gerbang 1.
+  apk-debug:
+    name: "3. Build APK debug spike (egui + GameActivity)"
+    needs: portable-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Gradle 8.9 (scaffold tanpa wrapper jar)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: ${{ env.ANDROID_TARGET }}
+      - uses: android-actions/setup-android@v3
+      - name: Unduh NDK + platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "NDK_HOME=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - run: cargo install cargo-ndk --locked
+      - name: Pilihan sumber eframe
+        if: inputs.eframe_source == 'upstream'
+        working-directory: ${{ env.SPIKE_DIR }}
+        run: |
+          # Cadangan: eframe resmi 0.37.0 menggantikan fork degenview-eframe.
+          sed -i 's/package = "degenview-eframe", version = "=0.37.5"/version = "=0.37.0"/' rust/spike-app/Cargo.toml
+          grep -n '^eframe' rust/spike-app/Cargo.toml
+      - name: Build .so Rust (release) ke jniLibs
+        working-directory: ${{ env.SPIKE_DIR }}
+        run: |
+          cargo ndk -t arm64-v8a -o app/src/main/jniLibs \
+            build --release --manifest-path rust/spike-app/Cargo.toml
+          ls -lh app/src/main/jniLibs/arm64-v8a/
+      - name: Build APK debug
+        working-directory: ${{ env.SPIKE_DIR }}
+        run: |
+          gradle :app:assembleDebug --stacktrace
+          ls -lh app/build/outputs/apk/debug/
+          sha256sum app/build/outputs/apk/debug/*.apk | tee apk-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apotheosis-spike-debug-apk
+          path: |
+            ${{ env.SPIKE_DIR }}/app/build/outputs/apk/debug/*.apk
+            ${{ env.SPIKE_DIR }}/apk-sha256.txt
+          if-no-files-found: error
