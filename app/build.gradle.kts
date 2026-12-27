@@ -54,4 +54,5 @@ dependencies {
     // turunan Theme.AppCompat dan appcompat dinyatakan eksplisit.
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core:1.13.1")
+    implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.20")
 }
