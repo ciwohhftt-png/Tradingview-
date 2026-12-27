@@ -47,6 +47,8 @@ jobs:
           targets: ${{ env.ANDROID_TARGET }}
       - name: Pasang Android SDK + NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Unduh NDK + platform
         run: |
           yes | sdkmanager --licenses > /dev/null || true
@@ -99,6 +101,8 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ env.ANDROID_TARGET }}
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Unduh NDK + platform
         run: |
           yes | sdkmanager --licenses > /dev/null || true
