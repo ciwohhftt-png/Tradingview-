@@ -1,0 +1,38 @@
+# Crate spike TERPISAH dari upstream DegenView.
+# Tujuannya satu: membuktikan fork eframe mereka (degenview-eframe =0.37.5,
+# pin persis sama seperti Cargo.toml upstream) masih membawa backend
+# android-game-activity dan bisa hidup di HP lewat GameActivity + wgpu.
+# Ini BUKAN aplikasi DegenView dan tidak memuat chart/data apa pun.
+[package]
+name = "apotheosis-spike"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Pin persis mengikuti upstream (Cargo.toml degenview 0.6.0-rc.61).
+# Kalau fitur android-game-activity ternyata dibuang di fork, CI gagal di
+# sini dengan pesan jelas -> jalankan ulang workflow dengan input
+# eframe_source=upstream (lihat README) untuk menguji eframe resmi 0.37.0.
+eframe = { package = "degenview-eframe", version = "=0.37.5", default-features = false, features = [
+    "accesskit",
+    "android-game-activity",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "persistence",
+    "wgpu",
+] }
+egui = { version = "0.37.0", default-features = false }
+# Hanya untuk menamai tipe AndroidApp; versi sama dengan upstream.
+# Fitur android-game-activity di winit harus selaras dengan eframe.
+winit = { version = "0.30.13", default-features = false, features = ["android-game-activity"] }
+
+[profile.dev]
+# Spike debug: utamakan waktu compile CI, bukan performa.
+debug = 0

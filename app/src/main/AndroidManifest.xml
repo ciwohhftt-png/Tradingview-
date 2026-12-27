@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Spike tidak memakai jaringan. Izin INTERNET ditambah nanti saat
+         tahap data live, bukan sekarang, agar klaim tetap jujur. -->
+
+    <application
+        android:label="@string/app_name"
+        android:theme="@style/Theme.ApotheosisSpike"
+        android:allowBackup="false">
+
+        <activity
+            android:name="com.google.androidgamesdk.GameActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize">
+            <!-- Nama .so tanpa awalan lib/akhiran .so; harus sama dengan
+                 nama crate Rust (apotheosis-spike -> libapotheosis_spike.so). -->
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="apotheosis_spike" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
