@@ -11,10 +11,27 @@ use eframe::egui;
 #[derive(Default)]
 struct SpikeApp {
     ketukan: u32,
+    #[cfg(target_os = "android")]
+    android: Option<winit::platform::android::activity::AndroidApp>,
 }
 
 impl eframe::App for SpikeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Turunkan isi layar setinggi status bar supaya judul tidak ketutup.
+        #[cfg(target_os = "android")]
+        {
+            use winit::platform::android::activity::InsetType;
+            if let Some(r) = self
+                .android
+                .as_ref()
+                .and_then(|a| a.window_insets(InsetType::SystemBars))
+            {
+                ui.add_space(r.top as f32 / ui.ctx().pixels_per_point());
+            }
+            // Inset bisa baru tersedia sesudah frame pertama.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
         ui.heading("Apotheosis Spike");
         ui.label("egui/eframe + GameActivity hidup di HP ini.");
         ui.label("Belum ada chart/data DegenView di layar ini.");
@@ -39,6 +56,7 @@ impl eframe::App for SpikeApp {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let android = Some(app.clone());
     let options = eframe::NativeOptions {
         android_app: Some(app),
         ..Default::default()
@@ -46,7 +64,12 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     if let Err(error) = eframe::run_native(
         "Apotheosis Spike",
         options,
-        Box::new(|_cc| Ok(Box::new(SpikeApp::default()))),
+        Box::new(move |_cc| {
+            Ok(Box::new(SpikeApp {
+                android,
+                ..Default::default()
+            }))
+        }),
     ) {
         // Tanpa logcat crate tambahan: panic agar terlihat di logcat
         // sebagai crash dengan pesan, bukan layar hitam diam.
